@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
+<title>全季 5.0 客房 · 720° 实景 VR 看房（大床房 / 标间）</title>
+<meta name="description" content="大床房与标间双房型 720° 实景全景看房，支持手指拖动 360° 环视与双指放大细节。" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden; background: #141210;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #fff; user-select: none; -webkit-user-select: none;
+  }
+  #glcanvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  #glcanvas:active { cursor: grabbing; }
+
+  /* 顶部栏 */
+  .top-bar {
+    position: fixed; top: 14px; left: 14px; right: 14px; z-index: 20;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; pointer-events: none;
+  }
+  .room-switch {
+    pointer-events: auto; display: inline-flex; align-items: center; gap: 4px;
+    padding: 4px; border-radius: 999px;
+    background: rgba(24, 21, 18, 0.64); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255,255,255,0.16); box-shadow: 0 8px 24px rgba(0,0,0,0.32);
+  }
+  .room-tab {
+    border: none; background: transparent; color: rgba(255,255,255,0.82);
+    font-size: 13px; font-weight: 500; padding: 7px 16px; border-radius: 999px;
+    cursor: pointer; transition: all .22s ease; white-space: nowrap;
+  }
+  .room-tab:hover { color: #fff; background: rgba(255,255,255,0.1); }
+  .room-tab.active {
+    background: linear-gradient(135deg, #f0d7ac, #d8b377); color: #1a1612; font-weight: 700;
+    box-shadow: 0 2px 10px rgba(232,201,151,0.35);
+  }
+
+  .tool-group { pointer-events: auto; display: flex; gap: 6px; }
+  .tool-btn {
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(24,21,18,0.60);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    color: #f5efe6; font-size: 12px; padding: 7px 12px; border-radius: 999px;
+    cursor: pointer; transition: all .2s ease; white-space: nowrap;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.22);
+  }
+  .tool-btn:hover { background: rgba(232,201,151,0.22); border-color: rgba(232,201,151,0.55); }
+  .tool-btn.active { background: rgba(232,201,151,0.9); color: #1a1612; border-color: transparent; font-weight: 600; }
+
+  /* 底部视角快捷导航 */
+  .bottom-dock {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 20;
+    display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 999px;
+    background: rgba(24, 21, 18, 0.66); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 10px 30px rgba(0,0,0,0.36);
+    max-width: calc(100vw - 20px); overflow-x: auto; scrollbar-width: none;
+  }
+  .bottom-dock::-webkit-scrollbar { display: none; }
+  .preset-btn {
+    white-space: nowrap; border: none; background: transparent; color: rgba(255,255,255,0.84);
+    font-size: 12.5px; padding: 7px 13px; border-radius: 999px; cursor: pointer; transition: all .2s ease;
+  }
+  .preset-btn:hover { background: rgba(255,255,255,0.12); color: #fff; }
+  .preset-btn.active { background: #e8c997; color: #1c1814; font-weight: 600; }
+
+  .hint {
+    position: fixed; bottom: 74px; left: 50%; transform: translateX(-50%); z-index: 15;
+    padding: 6px 14px; border-radius: 999px; font-size: 12px; color: rgba(255,255,255,0.88);
+    background: rgba(0,0,0,0.48); backdrop-filter: blur(8px); pointer-events: none;
+    white-space: nowrap; transition: opacity .6s ease;
+  }
+  .hint.hide { opacity: 0; }
+
+  /* 房间切换轻加载层 */
+  #loader {
+    position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px;
+    background: rgba(20, 18, 16, 0.92); transition: opacity .35s ease;
+  }
+  #loader.done { opacity: 0; pointer-events: none; }
+  .spinner {
+    width: 34px; height: 34px; border: 3px solid rgba(232,201,151,0.22);
+    border-top-color: #e8c997; border-radius: 50%; animation: spin .75s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  @media (max-width: 640px) {
+    .top-bar { top: 10px; left: 10px; right: 10px; flex-wrap: wrap; }
+    .room-tab { padding: 6px 13px; font-size: 12.5px; }
+    .tool-btn { padding: 6px 10px; font-size: 11.5px; }
+    .preset-btn { padding: 6px 11px; font-size: 12px; }
+    #btnFull { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="loader">
+  <div class="spinner"></div>
+  <div id="loaderText" style="font-size:13px;color:#e4d6be;letter-spacing:0.8px;">正在载入大床房 720° 实景…</div>
+</div>
+
+<canvas id="glcanvas"></canvas>
+
+<div class="top-bar">
+  <div class="room-switch" id="roomSwitch">
+    <button class="room-tab active" data-room="king">大床房 VR</button>
+    <button class="room-tab" data-room="twin">标间 VR</button>
+  </div>
+  <div class="tool-group">
+    <button class="tool-btn" id="btnAuto">自动巡航</button>
+    <button class="tool-btn" id="btnReset">重置</button>
+    <button class="tool-btn" id="btnFull">全屏</button>
+  </div>
+</div>
+
+<div class="hint" id="hint">手指 / 鼠标拖动 360° 环视 · 双指 / 滚轮放大</div>
+
+<div class="bottom-dock" id="dock"></div>
+
+<script>
+(function() {
+  const ROOMS = {
+    king: {
+      name: "大床房",
+      img: "king.jpg",
+      presets: [
+        { label: "全景 · 看向进门", yaw: 0, pitch: -4, fov: 78 },
+        { label: "1.8m大床与沙发", yaw: 82, pitch: -7, fov: 76 },
+        { label: "电视与4:3长条桌", yaw: -72, pitch: -7, fov: 76 },
+        { label: "茶水柜与落地窗", yaw: -135, pitch: -8, fov: 76 },
+        { label: "方案二挂衣换鞋区", yaw: 15, pitch: -3, fov: 62 }
+      ]
+    },
+    twin: {
+      name: "标间",
+      img: "twin.jpg",
+      presets: [
+        { label: "全景 · 看向进门", yaw: 0, pitch: -4, fov: 78 },
+        { label: "双床与1.8m沙发", yaw: 78, pitch: -8, fov: 78 },
+        { label: "电视与4:3长条桌", yaw: -72, pitch: -7, fov: 76 },
+        { label: "茶水柜与落地窗", yaw: -135, pitch: -8, fov: 76 },
+        { label: "过道衣柜与入户门", yaw: -8, pitch: -3, fov: 56 }
+      ]
+    }
+  };
+
+  const canvas = document.getElementById("glcanvas");
+  const loader = document.getElementById("loader");
+  const loaderText = document.getElementById("loaderText");
+  const hint = document.getElementById("hint");
+  const dock = document.getElementById("dock");
+  const btnAuto = document.getElementById("btnAuto");
+  const btnReset = document.getElementById("btnReset");
+  const btnFull = document.getElementById("btnFull");
+  const roomTabs = Array.from(document.querySelectorAll(".room-tab"));
+
+  const gl = canvas.getContext("webgl", { antialias: true, alpha: false })
+          || canvas.getContext("experimental-webgl");
+
+  if (!gl) {
+    loaderText.textContent = "当前浏览器不支持 3D 全景，请点右上角用系统浏览器打开。";
+    return;
+  }
+
+  const vsSrc = `
+    attribute vec2 aPos;
+    varying vec2 vUv;
+    void main() { vUv = aPos; gl_Position = vec4(aPos, 0.0, 1.0); }
+  `;
+  const fsSrc = `
+    precision highp float;
+    varying vec2 vUv;
+    uniform sampler2D uTex;
+    uniform float uYaw;
+    uniform float uPitch;
+    uniform float uFovRad;
+    uniform float uAspect;
+    const float PI = 3.14159265358979323846;
+
+    void main() {
+      float tanHalf = tan(uFovRad * 0.5);
+      vec3 dir = normalize(vec3(vUv.x * tanHalf * uAspect, vUv.y * tanHalf, 1.0));
+      float cp = cos(uPitch), sp = sin(uPitch);
+      vec3 pDir = vec3(dir.x, dir.y * cp + dir.z * sp, -dir.y * sp + dir.z * cp);
+      float cy = cos(uYaw), sy = sin(uYaw);
+      vec3 wDir = vec3(pDir.x * cy + pDir.z * sy, pDir.y, -pDir.x * sy + pDir.z * cy);
+      float theta = atan(wDir.x, wDir.z);
+      float phi = asin(clamp(wDir.y, -1.0, 1.0));
+      float u = theta / (2.0 * PI) + 0.5;
+      float v = clamp(0.5 - phi / PI, 0.0005, 0.9995);
+      gl_FragColor = texture2D(uTex, vec2(u, v));
+    }
+  `;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, "aPos");
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  const uYawLoc = gl.getUniformLocation(prog, "uYaw");
+  const uPitchLoc = gl.getUniformLocation(prog, "uPitch");
+  const uFovLoc = gl.getUniformLocation(prog, "uFovRad");
+  const uAspectLoc = gl.getUniformLocation(prog, "uAspect");
+
+  let yaw = 0, pitch = -4, fov = 78;
+  let targetYaw = 0, targetPitch = -4, targetFov = 78;
+  let isDragging = false, lastX = 0, lastY = 0;
+  let velYaw = 0, velPitch = 0;
+  let autoRotate = false, hintHidden = false, pinchDist = 0;
+  let currentRoom = "king";
+  let loopStarted = false;
+  const texCache = {};
+
+  function hideHint() {
+    if (!hintHidden) { hintHidden = true; hint.classList.add("hide"); }
+  }
+  function normAngle(a) {
+    while (a > 180) a -= 360;
+    while (a < -180) a += 360;
+    return a;
+  }
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+    canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  function renderDock(roomKey) {
+    dock.innerHTML = "";
+    const presets = ROOMS[roomKey].presets;
+    presets.forEach((p, idx) => {
+      const btn = document.createElement("button");
+      btn.className = "preset-btn" + (idx === 0 ? " active" : "");
+      btn.textContent = p.label;
+      btn.addEventListener("click", () => {
+        Array.from(dock.children).forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        autoRotate = false; btnAuto.classList.remove("active");
+        const curNorm = normAngle(targetYaw);
+        targetYaw += normAngle(p.yaw - curNorm);
+        targetPitch = p.pitch;
+        targetFov = p.fov;
+        velYaw = 0; velPitch = 0;
+        hideHint();
+      });
+      dock.appendChild(btn);
+    });
+  }
+
+  function createTexFromImage(img) {
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+    let potW = 4096, potH = 2048;
+    if (maxTex < 4096) { potW = 2048; potH = 1024; }
+    let texSource = img;
+    if (img.width !== potW || img.height !== potH) {
+      const tmp = document.createElement("canvas");
+      tmp.width = potW; tmp.height = potH;
+      const ctx = tmp.getContext("2d");
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, 0, 0, potW, potH);
+      texSource = tmp;
+    }
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, texSource);
+    return tex;
+  }
+
+  function loadRoom(roomKey) {
+    currentRoom = roomKey;
+    const cfg = ROOMS[roomKey];
+    roomTabs.forEach(t => t.classList.toggle("active", t.dataset.room === roomKey));
+    renderDock(roomKey);
+
+    const p0 = cfg.presets[0];
+    yaw = targetYaw = p0.yaw;
+    pitch = targetPitch = p0.pitch;
+    fov = targetFov = p0.fov;
+    velYaw = 0; velPitch = 0;
+
+    if (texCache[roomKey]) {
+      gl.bindTexture(gl.TEXTURE_2D, texCache[roomKey]);
+      return;
+    }
+
+    loaderText.textContent = `正在载入${cfg.name} 720° 实景…`;
+    loader.classList.remove("done");
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      const tex = createTexFromImage(img);
+      texCache[roomKey] = tex;
+      if (currentRoom === roomKey) {
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        loader.classList.add("done");
+      }
+      if (!loopStarted) {
+        loopStarted = true;
+        setTimeout(hideHint, 5500);
+        requestAnimationFrame(loop);
+      }
+    };
+    img.onerror = () => {
+      loaderText.textContent = "图片加载较慢，请刷新重试。";
+    };
+    img.src = cfg.img;
+  }
+
+  roomTabs.forEach(tab => {
+    tab.addEventListener("click", () => {
+      const rk = tab.dataset.room;
+      if (rk !== currentRoom) {
+        autoRotate = false; btnAuto.classList.remove("active");
+        loadRoom(rk);
+      }
+    });
+  });
+
+  // 支持网址 ?room=twin 默认进标间
+  const params = new URLSearchParams(location.search);
+  const initRoom = params.get("room") === "twin" ? "twin" : "king";
+  loadRoom(initRoom);
+
+  canvas.addEventListener("mousedown", (e) => {
+    isDragging = true; lastX = e.clientX; lastY = e.clientY;
+    velYaw = 0; velPitch = 0; autoRotate = false; btnAuto.classList.remove("active");
+    hideHint();
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!isDragging) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    const sens = (fov / 78) * 0.19;
+    targetYaw -= dx * sens;
+    targetPitch = Math.max(-84, Math.min(84, targetPitch + dy * sens));
+    velYaw = -dx * sens * 0.45; velPitch = dy * sens * 0.45;
+  });
+  window.addEventListener("mouseup", () => { isDragging = false; });
+
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    targetFov = Math.max(36, Math.min(96, targetFov + e.deltaY * 0.045));
+    hideHint();
+  }, { passive: false });
+
+  canvas.addEventListener("touchstart", (e) => {
+    autoRotate = false; btnAuto.classList.remove("active"); hideHint();
+    if (e.touches.length === 1) {
+      isDragging = true; lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+      velYaw = 0; velPitch = 0;
+    } else if (e.touches.length === 2) {
+      isDragging = false;
+      pinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    }
+  }, { passive: false });
+  canvas.addEventListener("touchmove", (e) => {
+    e.preventDefault();
+    if (e.touches.length === 1 && isDragging) {
+      const dx = e.touches[0].clientX - lastX, dy = e.touches[0].clientY - lastY;
+      lastX = e.touches[0].clientX; lastY = e.touches[0].clientY;
+      const sens = (fov / 78) * 0.24;
+      targetYaw -= dx * sens;
+      targetPitch = Math.max(-84, Math.min(84, targetPitch + dy * sens));
+      velYaw = -dx * sens * 0.35; velPitch = dy * sens * 0.35;
+    } else if (e.touches.length === 2) {
+      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      if (pinchDist > 0) targetFov = Math.max(36, Math.min(96, targetFov - (d - pinchDist) * 0.14));
+      pinchDist = d;
+    }
+  }, { passive: false });
+  canvas.addEventListener("touchend", () => { isDragging = false; pinchDist = 0; });
+
+  btnAuto.addEventListener("click", () => {
+    autoRotate = !autoRotate;
+    btnAuto.classList.toggle("active", autoRotate);
+    hideHint();
+  });
+  btnReset.addEventListener("click", () => {
+    if (dock.firstChild) dock.firstChild.click();
+  });
+  btnFull.addEventListener("click", () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
+    } else {
+      document.exitFullscreen && document.exitFullscreen();
+    }
+  });
+
+  function loop() {
+    if (!isDragging) {
+      if (autoRotate) {
+        targetYaw += 0.11;
+      } else {
+        targetYaw += velYaw;
+        targetPitch = Math.max(-84, Math.min(84, targetPitch + velPitch));
+        velYaw *= 0.90; velPitch *= 0.90;
+      }
+    }
+    yaw += (targetYaw - yaw) * 0.14;
+    pitch += (targetPitch - pitch) * 0.14;
+    fov += (targetFov - fov) * 0.14;
+
+    const aspect = canvas.width / canvas.height;
+    gl.uniform1f(uYawLoc, yaw * Math.PI / 180.0);
+    gl.uniform1f(uPitchLoc, pitch * Math.PI / 180.0);
+    gl.uniform1f(uFovLoc, fov * Math.PI / 180.0);
+    gl.uniform1f(uAspectLoc, aspect);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    requestAnimationFrame(loop);
+  }
+})();
+</script>
+</body>
+</html>
